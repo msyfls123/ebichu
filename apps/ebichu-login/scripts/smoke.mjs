@@ -10,7 +10,7 @@ const APP_ROOT = fileURLToPath(new URL("..", import.meta.url));
 
 const child = spawn(
   "pnpm",
-  ["exec", "wrangler", "dev", "--port", String(PORT), "--ip", "127.0.0.1"],
+  ["exec", "wrangler", "dev", "--port", String(PORT), "--ip", "127.0.0.1", "--persist-to", "../../../.ebichu-state"],
   { cwd: APP_ROOT, stdio: ["ignore", "pipe", "pipe"], shell: true },
 );
 

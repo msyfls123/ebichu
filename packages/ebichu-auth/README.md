@@ -32,12 +32,19 @@ reused with another framework or database adapter later.
 pnpm --filter @ebichu-cc/auth db:create
 
 # Apply the schema owned by this package.
-pnpm --filter @ebichu-cc/auth db:migrate          # local
+pnpm --filter @ebichu-cc/auth db:migrate          # local (shared dev state)
 pnpm --filter @ebichu-cc/auth db:migrate:remote   # remote
 ```
 
 Migrations live in `migrations/` and are the single source of truth for
-`users` / `sessions`. Other workers apply them but must not edit them.
+`users` / `sessions`. Only this package applies them, local or remote: other
+workers (including `@ebichu-cc/login`) bind the database but have no migration
+configuration. `db:clean` wipes the shared local state directory.
+
+Local migrations target `../../../.ebichu-state/v3`, the state directory shared
+by every worker in this workspace (`astro dev`, `wrangler dev`), so applying the
+schema once makes it visible to all of them and to sibling repositories that
+point at the same path.
 
 ## Usage (any runtime)
 

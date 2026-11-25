@@ -13,12 +13,10 @@
   "d1_databases": [
     {
       "binding": "AUTH_DB",
-      // Same database as every other ebichu worker. Replace the placeholder
-      // with the id printed by `pnpm --filter @ebichu-cc/auth db:create`.
+      // Same database as every other ebichu worker. The schema is owned and
+      // applied by `@ebichu-cc/auth`; this worker only reads it at runtime.
       "database_name": "auth",
-      "database_id": "c587dd5f-964d-49c4-8175-c6f2904a1e03",
-      // Schema is owned by @ebichu-cc/auth; apply it from this worker.
-      "migrations_dir": "../../packages/ebichu-auth/migrations"
+      "database_id": "c587dd5f-964d-49c4-8175-c6f2904a1e03"
     }
   ],
   "vars": {

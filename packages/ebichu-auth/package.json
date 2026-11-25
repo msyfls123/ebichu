@@ -38,9 +38,9 @@
     "dev": "tsc -b --watch",
     "test": "vitest run",
     "db:create": "wrangler d1 create auth",
-    "db:migrate": "wrangler d1 migrations apply auth --local",
+    "db:migrate": "wrangler d1 migrations apply auth --local --persist-to ../../../.ebichu-state",
     "db:migrate:remote": "wrangler d1 migrations apply auth --remote",
-    "db:clean": "node -e \"require('node:fs').rmSync('.wrangler', { recursive: true, force: true })\"",
+    "db:clean": "node -e \"require('node:fs').rmSync('../../../.ebichu-state', { recursive: true, force: true })\"",
     "typecheck": "tsc -p test/tsconfig.json"
   },
   "publishConfig": {

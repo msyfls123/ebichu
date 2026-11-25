@@ -24,13 +24,18 @@ rejected when the `Origin` header is missing or foreign.
 ```sh
 pnpm install
 pnpm --filter @ebichu-cc/auth build
-pnpm --filter @ebichu-cc/login db:migrate   # applies ../packages/ebichu-auth/migrations
-pnpm --filter @ebichu-cc/login dev          # http://localhost:4321
+pnpm --filter @ebichu-cc/auth db:migrate   # schema is owned by the auth package
+pnpm --filter @ebichu-cc/login dev         # http://localhost:4321
 ```
 
 `astro dev` runs on `workerd` via the Cloudflare Vite plugin, so `AUTH_DB` is a
 real local D1 binding. In dev the cookie is host-scoped, unprefixed and
 non-secure (`ebichu_session`) because `__Secure-` requires HTTPS.
+
+Local state lives in `../../../.ebichu-state/v3` (`persistState` in
+`astro.config.mjs`) so sibling workers in other repositories can share the same
+local D1. `@ebichu-cc/auth`'s `db:migrate` and this worker's smoke test target
+the same directory; this package has no migration configuration of its own.
 
 Production cookies use `@ebichu-cc/auth`'s defaults:
 `__Secure-ebichu_session; Domain=<COOKIE_DOMAIN>; Path=/; HttpOnly; Secure;
@@ -49,8 +54,9 @@ pnpm --filter @ebichu-cc/login deploy  # astro build && wrangler deploy
 ```
 
 `wrangler.jsonc` declares the `AUTH_DB` D1 binding (database `auth`, id
-already configured), the `login.ebichu.cc` custom domain and `migrations_dir`,
-so `wrangler d1 migrations apply auth --remote` can be run from this worker.
+already configured) and the `login.ebichu.cc` custom domain. Migrations are
+not configured here: the schema is owned by `@ebichu-cc/auth`, and the deploy
+workflow applies it from that package before deploying.
 
 CI (`.github/workflows/release.yml`) runs this on every push to `main` after
 the SDK is published.
@@ -61,6 +67,7 @@ the SDK is published.
 pnpm --filter @ebichu-cc/login smoke
 ```
 
-Builds the worker, applies migrations to local D1, boots `wrangler dev`, then
+Builds the worker, applies the auth package's migrations to the shared local
+state, boots `wrangler dev`, then
 exercises register → `/api/me` → wrong password → login → logout → origin
 guard against the real runtime.

@@ -24,8 +24,8 @@ pnpm test        # SDK tests in workerd + local D1
 
 pnpm dev:login   # astro dev on http://localhost:4321
 
-# Database (schema owned by @ebichu-cc/auth; database `auth` already exists)
-pnpm --filter @ebichu-cc/auth db:migrate         # local
+# Database (schema owned and applied by @ebichu-cc/auth; database `auth` already exists)
+pnpm --filter @ebichu-cc/auth db:migrate         # local (shared dev state)
 pnpm --filter @ebichu-cc/auth db:migrate:remote  # remote
 
 pnpm --filter @ebichu-cc/login smoke             # build + local D1 + end-to-end check

@@ -10,8 +10,7 @@
     "types": "wrangler types",
     "check": "astro check",
     "typecheck": "astro check",
-    "db:migrate": "wrangler d1 migrations apply auth --local",
-    "smoke": "astro build && wrangler d1 migrations apply auth --local && node scripts/smoke.mjs",
+    "smoke": "astro build && pnpm --filter @ebichu-cc/auth db:migrate && node scripts/smoke.mjs",
     "deploy": "astro build && wrangler deploy"
   },
   "dependencies": {

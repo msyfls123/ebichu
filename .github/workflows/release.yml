@@ -86,11 +86,11 @@ jobs:
       - run: pnpm --filter @ebichu-cc/login types
       - run: pnpm build
 
-      # Schema is owned by @ebichu-cc/auth; `migrations_dir` in the worker
-      # config points at packages/ebichu-auth/migrations. Already applied
-      # migrations are skipped, so this is safe to run on every deploy.
+      # Schema is owned by @ebichu-cc/auth; apply it from that package before
+      # deploying. Already applied migrations are skipped, so this is safe to
+      # run on every deploy.
       - name: Apply D1 migrations
-        run: pnpm --filter @ebichu-cc/login exec wrangler d1 migrations apply auth --remote
+        run: pnpm --filter @ebichu-cc/auth exec wrangler d1 migrations apply auth --remote
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}

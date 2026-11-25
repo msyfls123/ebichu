@@ -55,6 +55,9 @@ export function safeReturnTo(value: string | null, fallback = "/"): string {
     if (url.protocol === "https:" && ALLOWED_ORIGINS.has(url.origin)) {
       return url.toString();
     }
+    if (import.meta.env.DEV && url.protocol === "http:" && isLocalHost(url.hostname)) {
+      return url.toString();
+    }
     return fallback;
   } catch {
     return fallback;
