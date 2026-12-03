@@ -23,10 +23,11 @@ export type {
 } from "./core/auth.js";
 export { AuthError, UniqueViolationError } from "./core/errors.js";
 export type { AuthErrorCode } from "./core/errors.js";
-export { DEFAULT_SESSION_COOKIE, SESSION_COOKIE_NAME } from "./cookie.js";
+export { DEFAULT_SESSION_COOKIE, DEV_SESSION_COOKIE, SESSION_COOKIE_NAME, resolveSessionCookie } from "./cookie.js";
 export type {
   ResolvedSessionCookie,
   SessionCookieConfig,
+  SessionCookieOptions,
 } from "./cookie.js";
 export {
   createSalt,

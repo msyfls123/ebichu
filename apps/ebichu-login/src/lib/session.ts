@@ -1,30 +1,16 @@
-import { DEFAULT_SESSION_COOKIE } from "@ebichu-cc/auth";
+import { resolveSessionCookie } from "@ebichu-cc/auth";
 import type { AuthSession, ResolvedSessionCookie } from "@ebichu-cc/auth";
 import type { AstroCookies } from "astro";
 import { env } from "cloudflare:workers";
 
-/**
- * The `__Secure-` prefix requires the `Secure` attribute, so local development
- * (plain HTTP on localhost) uses a host-scoped, unprefixed cookie instead.
- */
-const DEV_COOKIE: ResolvedSessionCookie = {
-  ...DEFAULT_SESSION_COOKIE,
-  name: "ebichu_session",
-  domain: undefined,
-  secure: false,
-};
-
 function sessionCookie(): ResolvedSessionCookie {
-  if (import.meta.env.DEV) {
-    return DEV_COOKIE;
-  }
-  // `COOKIE_DOMAIN=""` scopes the cookie to the current host, which is handy
-  // for preview deployments.
-  const domain = env.COOKIE_DOMAIN?.trim();
-  return {
-    ...DEFAULT_SESSION_COOKIE,
-    domain: domain === undefined || domain === "" ? undefined : domain,
-  };
+  // Shared with every worker in the workspace: dev uses `ebichu_session` on
+  // the current host, production uses `__Secure-ebichu_session` on
+  // `COOKIE_DOMAIN` (set to "" to scope it to the current host).
+  return resolveSessionCookie({
+    dev: import.meta.env.DEV,
+    domain: env.COOKIE_DOMAIN,
+  });
 }
 
 function attributes(cookie: ResolvedSessionCookie) {

@@ -66,16 +66,98 @@ const verified = await auth.verify(session.token); // { user, session } | null
 
 ### Cookies
 
-Cookie configuration lives at the package root (no Hono dependency):
+Cookie configuration lives at the package root (no Hono dependency). Use
+`resolveSessionCookie` so every app reads and writes the same cookie in dev and
+production:
 
 ```ts
-import { DEFAULT_SESSION_COOKIE, SESSION_COOKIE_NAME } from "@ebichu-cc/auth";
-// __Secure-ebichu_session, Domain=ebichu.cc, Path=/, HttpOnly, Secure,
-// SameSite=Lax, 30 days.
+import { resolveSessionCookie } from "@ebichu-cc/auth";
+
+const cookie = resolveSessionCookie({
+  dev: import.meta.env.DEV,
+  domain: env.COOKIE_DOMAIN, // "" omits Domain (current host only)
+});
 ```
 
-The Astro login app uses these constants directly with `Astro.cookies`; Hono
-apps get them through `@ebichu-cc/auth/hono`.
+- production: `__Secure-ebichu_session; Domain=ebichu.cc; Path=/; HttpOnly;
+  Secure; SameSite=Lax`
+- dev: `ebichu_session` on the current host, no `Secure` (the `__Secure-`
+  prefix requires HTTPS). Cookies ignore ports, so `localhost:4321` and
+  `localhost:4322` share it.
+
+`DEFAULT_SESSION_COOKIE`, `DEV_SESSION_COOKIE` and `SESSION_COOKIE_NAME` are
+also exported for lower-level use. Hono apps get the same config through
+`@ebichu-cc/auth/hono`.
+
+## Local development across projects
+
+To use the login session from another local project (e.g. `localhost:4322`
+while the login app runs on `localhost:4321`), all of the following must line
+up:
+
+1. **Same local D1 state.** Point every Cloudflare dev server at one directory:
+
+   ```ts
+   // astro.config.mjs
+   adapter: cloudflare({ persistState: { path: "../../../.ebichu-state" } })
+   ```
+
+   ```sh
+   # plain Worker
+   wrangler dev --persist-to ../../../.ebichu-state
+   ```
+
+   The path may differ per project but must resolve to the same directory, and
+   every `wrangler.jsonc` must use the same `database_id`.
+
+2. **Same schema, applied once.** Only `@ebichu-cc/auth` runs migrations:
+
+   ```sh
+   pnpm --filter @ebichu-cc/auth db:migrate   # writes to the shared state
+   ```
+
+3. **Same cookie config.** Use the resolver instead of hardcoding names:
+
+   ```ts
+   import { resolveSessionCookie } from "@ebichu-cc/auth";
+
+   const cookie = resolveSessionCookie({ dev: import.meta.env.DEV });
+   // dev: ebichu_session, host-only, no Secure, HttpOnly, SameSite=Lax
+   // prod: __Secure-ebichu_session, Domain=ebichu.cc, Secure
+   ```
+
+   Hono integration:
+
+   ```ts
+   const sdk = createHonoAuth({
+     getAuth,
+     cookie: resolveSessionCookie({ dev: true }),
+   });
+   ```
+
+   Astro pages: `Astro.cookies.get(cookie.name)?.value`, then
+   `auth.verify(token)`.
+
+4. **Same hostname.** Cookies ignore ports, so `localhost:4321` and
+   `localhost:4322` share them — but `localhost` and `127.0.0.1` are different
+   hosts and do not.
+
+5. **Origin rules.** Server-rendered requests and same-origin `fetch` carry the
+   cookie automatically. A page on one port calling another port is a
+   cross-origin request: it needs `credentials: "include"` (or
+   `authFetch`) and CORS headers on the target. Prefer letting each project
+   verify the shared cookie against D1 instead of proxying to the login worker.
+
+Notes:
+
+- `import.meta.env.DEV` is only true under `astro dev`. When running
+  `wrangler dev` or `astro preview`, pass `dev: true` explicitly if you want
+  the shared dev cookie.
+- `resolveSessionCookie` returns host-only cookies when `dev` is true, so the
+  session is also visible to `http://localhost:<any port>`.
+- Two dev servers may write the same SQLite state directory; this is fine for
+  development, but heavy concurrent writes can occasionally return
+  `database is locked`.
 
 ## Usage (Hono)
 

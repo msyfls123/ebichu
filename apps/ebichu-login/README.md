@@ -37,6 +37,13 @@ Local state lives in `../../../.ebichu-state/v3` (`persistState` in
 local D1. `@ebichu-cc/auth`'s `db:migrate` and this worker's smoke test target
 the same directory; this package has no migration configuration of its own.
 
+Sibling apps should call `resolveSessionCookie({ dev })` from `@ebichu-cc/auth`
+instead of hardcoding the dev cookie name, so they read the same
+`ebichu_session` cookie. Cookies are not port-scoped, so `localhost:4321` and
+`localhost:4322` share the login state as long as both use `localhost` and the
+same D1 state. See the `@ebichu-cc/auth` README section "Local development
+across projects" for the full checklist.
+
 Production cookies use `@ebichu-cc/auth`'s defaults:
 `__Secure-ebichu_session; Domain=<COOKIE_DOMAIN>; Path=/; HttpOnly; Secure;
 SameSite=Lax; Max-Age=30d`. Set `COOKIE_DOMAIN=""` in `wrangler.jsonc` vars to
