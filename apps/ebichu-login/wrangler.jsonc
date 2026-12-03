@@ -25,7 +25,10 @@
     "COOKIE_DOMAIN": "ebichu.cc",
     // Workerd rejects PBKDF2 counts above 100000; raise this (max 100000)
     // when your Workers CPU budget allows.
-    "PASSWORD_ITERATIONS": "10000"
+    "PASSWORD_ITERATIONS": "10000",
+    // Comma-separated origins allowed for CSRF checks and return_to. Entries
+    // may be exact origins or wildcards like https://*.ebichu.cc.
+    "ALLOWED_ORIGINS": "https://ebichu.cc,https://*.ebichu.cc"
   },
   "routes": [
     {

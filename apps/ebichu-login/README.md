@@ -16,8 +16,31 @@ delegates all auth logic to `@ebichu-cc/auth`.
 | `GET /api/me` | `{ user, session }` for the current cookie, or 401. |
 
 `return_to` must resolve to `login.ebichu.cc` or an allow-listed Ebichu host
-(see `src/lib/origin.ts`); anything else falls back to `/`. Unsafe methods are
-rejected when the `Origin` header is missing or foreign.
+(see [Allowed origins](#allowed-origins)); anything else falls back to `/`.
+Unsafe methods are rejected when the `Origin` header is missing or foreign.
+
+## Allowed origins
+
+`return_to` targets and the `Origin` check for unsafe methods share one
+allowlist, configured in `wrangler.jsonc`:
+
+```jsonc
+"ALLOWED_ORIGINS": "https://ebichu.cc,https://*.ebichu.cc"
+```
+
+- Comma-separated origins; empty or malformed entries are ignored.
+- `https://*.ebichu.cc` matches any subdomain at any depth, but **not** the
+  apex `ebichu.cc` — list the apex separately.
+- Matching is scheme + host only: `http://` or an explicit port does not match
+  an `https://` rule.
+- If the var is missing, the in-code fallback is
+  `https://ebichu.cc,https://login.ebichu.cc,https://editor.ebichu.cc`.
+- `astro dev` additionally accepts `http://localhost:<port>` for `return_to`.
+
+The allowlist also drives the CSRF `Origin` check, so adding a subdomain here
+lets it call the login API cross-origin. `*.ebichu.cc` therefore trusts every
+subdomain: keep subdomains HTTPS-only and never host user-controlled content
+on them.
 
 ## Local development
 
