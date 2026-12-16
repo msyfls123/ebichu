@@ -35,7 +35,9 @@ export type ResolvedSessionCookie = {
 
 export const DEFAULT_SESSION_COOKIE: Readonly<ResolvedSessionCookie> = {
   name: SESSION_COOKIE_NAME,
-  domain: "ebichu.cc",
+  // Host-only by default: pass `domain` (e.g. via `resolveSessionCookie`) when
+  // the cookie has to be shared across subdomains.
+  domain: undefined,
   path: "/",
   secure: true,
   httpOnly: true,
@@ -58,10 +60,11 @@ export const DEV_SESSION_COOKIE: Readonly<ResolvedSessionCookie> = {
 export interface SessionCookieOptions {
   /** Local development over plain HTTP: unprefixed, host-scoped, non-secure. */
   dev?: boolean;
+  /** Cookie name. Defaults to `__Secure-ebichu_session` (`ebichu_session` in dev). */
+  name?: string;
   /**
-   * Parent domain used in production. Defaults to `ebichu.cc`; pass an empty
-   * string to omit the `Domain` attribute and scope the cookie to the current
-   * host.
+   * Parent domain used in production, e.g. `ebichu.cc`, to share the cookie
+   * across subdomains. Omit (or pass an empty string) to keep it host-only.
    */
   domain?: string;
 }
@@ -69,23 +72,22 @@ export interface SessionCookieOptions {
 /**
  * Resolves the session cookie for the current environment. Use it in every
  * app that reads or writes the shared cookie so local dev and production stay
- * consistent (same name in dev, same parent domain in production).
+ * consistent.
  */
 export function resolveSessionCookie(
   options: SessionCookieOptions = {},
 ): ResolvedSessionCookie {
   if (options.dev) {
-    return { ...DEV_SESSION_COOKIE };
+    return {
+      ...DEV_SESSION_COOKIE,
+      ...(options.name === undefined ? {} : { name: options.name }),
+    };
   }
 
   const domain = options.domain?.trim();
   return {
     ...DEFAULT_SESSION_COOKIE,
-    domain:
-      domain === undefined
-        ? DEFAULT_SESSION_COOKIE.domain
-        : domain === ""
-          ? undefined
-          : domain,
+    ...(options.name === undefined ? {} : { name: options.name }),
+    domain: domain === undefined || domain === "" ? undefined : domain,
   };
 }

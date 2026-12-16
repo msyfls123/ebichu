@@ -3,11 +3,14 @@ import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { createMiddleware } from "hono/factory";
 
 import type { Auth } from "../core/auth.js";
-import type { AuthSessionRecord, AuthUser, VerifiedSession } from "../core/types.js";
-import {
-  DEFAULT_SESSION_COOKIE,
-  SESSION_COOKIE_NAME,
-} from "../cookie.js";
+import type {
+  AuthSession,
+  AuthSessionRecord,
+  AuthUser,
+  VerifiedSession,
+} from "../core/types.js";
+import { bearerToken } from "../core/tokens.js";
+import { DEFAULT_SESSION_COOKIE, SESSION_COOKIE_NAME } from "../cookie.js";
 import type {
   ResolvedSessionCookie,
   SessionCookieConfig,
@@ -15,14 +18,16 @@ import type {
 
 /**
  * Hono integration: session cookie handling plus middlewares that resolve the
- * caller. Only the login worker writes the cookie; every other worker reads it.
+ * caller from either the shared cookie (web) or an `Authorization: Bearer`
+ * header (native/mobile clients). Only the login worker writes the cookie;
+ * every other worker reads it.
  *
- * Because the cookie is scoped to the parent domain (`Domain=ebichu.cc`), all
- * `*.ebichu.cc` workers receive it and can verify the session against the same
- * D1 database without calling the login worker.
+ * Because the cookie can be scoped to a parent domain (`Domain=ebichu.cc`),
+ * all `*.ebichu.cc` workers receive it and can verify the session against the
+ * same D1 database without calling the login worker.
  */
 
-export { DEFAULT_SESSION_COOKIE, SESSION_COOKIE_NAME };
+export { bearerToken, DEFAULT_SESSION_COOKIE, SESSION_COOKIE_NAME };
 export type { ResolvedSessionCookie, SessionCookieConfig };
 
 /** Variables the middlewares set on the Hono context. */
@@ -37,26 +42,64 @@ export interface HonoAuthOptions<E extends Env = Env> {
   /** Overrides for the shared session cookie. */
   cookie?: SessionCookieConfig;
   /**
-   * When provided, unsafe methods (POST/PUT/PATCH/DELETE) must carry a matching
-   * `Origin`. `SameSite=Lax` alone does not stop cross-subdomain CSRF.
+   * When provided, cookie-authenticated unsafe methods
+   * (POST/PUT/PATCH/DELETE) must carry a matching `Origin`. Requests carrying
+   * an `Authorization: Bearer` header are exempt: browser forms cannot set
+   * that header, so they are not CSRF-able.
    */
   allowedOrigins?: Iterable<string>;
 }
 
 export interface HonoAuth<E extends Env = Env> {
   /**
-   * Attaches `user`/`session` when a valid cookie is present and always
-   * continues the chain. Use it on routes that render both states.
+   * Attaches `user`/`session` when a valid cookie or bearer token is present
+   * and always continues the chain. Use it on routes that render both states.
    */
   attach: MiddlewareHandler<E>;
-  /** Requires a valid session; responds `401` otherwise. */
+  /**
+   * Requires a valid session from the cookie or bearer token; responds `401`
+   * otherwise.
+   */
   require: MiddlewareHandler<E>;
-  /** Rejects unsafe requests from unknown origins; no-op without `allowedOrigins`. */
+  /**
+   * Rejects cookie-authenticated unsafe requests from unknown origins; bearer
+   * requests pass. No-op without `allowedOrigins`.
+   */
   csrf: MiddlewareHandler<E>;
-  /** Writes the session cookie (login worker only). */
+  /** Writes the session cookie (web login worker only). */
   setSessionCookie(c: Context<E>, session: { token: string; expiresAt: number }): void;
   /** Clears the session cookie. */
   clearSessionCookie(c: Context<E>): void;
+  /**
+   * Raw session token from the request: `Authorization: Bearer` wins over the
+   * session cookie. Useful for logout routes that must revoke the token.
+   */
+  readToken(c: Context<E>): string | undefined;
+  /**
+   * Sets `user`/`session` on the Hono context without writing a cookie, e.g.
+   * after a manual verification or for a JSON-only login response.
+   */
+  setAuthContext(
+    c: Context<E>,
+    auth: { user: AuthUser; session?: AuthSessionRecord },
+  ): void;
+}
+
+/**
+ * JSON payload for native clients: `{ user, token, expiresAt }`.
+ *
+ * Opt-in alternative to `setSessionCookie`: return this from login/register
+ * (or change-password) routes for mobile clients, which store the token in
+ * platform secure storage and send it as `Authorization: Bearer <token>`.
+ */
+export function jsonSession(session: AuthSession, status = 200): Response {
+  return new Response(JSON.stringify(session), {
+    status,
+    headers: {
+      "content-type": "application/json; charset=utf-8",
+      "cache-control": "no-store",
+    },
+  });
 }
 
 const UNSAFE_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
@@ -89,12 +132,26 @@ export function createHonoAuth<E extends Env = Env>(
     return c as unknown as VariablesContext;
   }
 
+  function requestToken(
+    c: Context<E>,
+  ): { token: string; via: "bearer" | "cookie" } | undefined {
+    const bearer = bearerToken(c.req.header("authorization"));
+    if (bearer) {
+      return { token: bearer, via: "bearer" };
+    }
+    const cookieToken = getCookie(c, cookie.name);
+    if (cookieToken) {
+      return { token: cookieToken, via: "cookie" };
+    }
+    return undefined;
+  }
+
   async function resolve(c: Context<E>): Promise<VerifiedSession | null> {
-    const token = getCookie(c, cookie.name);
-    if (!token) {
+    const extracted = requestToken(c);
+    if (!extracted) {
       return null;
     }
-    return options.getAuth(c).verify(token);
+    return options.getAuth(c).verify(extracted.token);
   }
 
   function remember(c: Context<E>, verified: VerifiedSession): void {
@@ -124,9 +181,15 @@ export function createHonoAuth<E extends Env = Env>(
 
   const csrf = createMiddleware<E>(async (c, next) => {
     if (allowedOrigins && UNSAFE_METHODS.has(c.req.method)) {
-      const origin = c.req.header("Origin");
-      if (!origin || !allowedOrigins.has(origin)) {
-        return c.json({ error: "Forbidden origin" }, 403);
+      // Bearer tokens come from native clients without a browser Origin, and
+      // cross-site forms cannot set an Authorization header, so only
+      // cookie-authenticated requests go through the Origin allowlist.
+      const hasBearer = bearerToken(c.req.header("authorization")) !== undefined;
+      if (!hasBearer) {
+        const origin = c.req.header("Origin");
+        if (!origin || !allowedOrigins.has(origin)) {
+          return c.json({ error: "Forbidden origin" }, 403);
+        }
       }
     }
     await next();
@@ -146,6 +209,18 @@ export function createHonoAuth<E extends Env = Env>(
 
     clearSessionCookie(c) {
       deleteCookie(c, cookie.name, cookieAttributes(cookie));
+    },
+
+    readToken(c) {
+      return requestToken(c)?.token;
+    },
+
+    setAuthContext(c, auth) {
+      const variables = asVariables(c);
+      variables.set("user", auth.user);
+      if (auth.session) {
+        variables.set("session", auth.session);
+      }
     },
   };
 }

@@ -17,9 +17,10 @@ describe("resolveSessionCookie", () => {
     expect(cookie.sameSite).toBe("Lax");
   });
 
-  it("defaults to the shared parent domain", () => {
+  it("is host-only by default", () => {
     expect(resolveSessionCookie()).toEqual(DEFAULT_SESSION_COOKIE);
-    expect(resolveSessionCookie({}).domain).toBe("ebichu.cc");
+    expect(DEFAULT_SESSION_COOKIE.domain).toBeUndefined();
+    expect(resolveSessionCookie({}).domain).toBeUndefined();
   });
 
   it("omits the domain for an empty override", () => {
@@ -29,6 +30,13 @@ describe("resolveSessionCookie", () => {
   it("trims and accepts a custom domain", () => {
     expect(resolveSessionCookie({ domain: " example.com " }).domain).toBe(
       "example.com",
+    );
+  });
+
+  it("supports custom cookie names in both modes", () => {
+    expect(resolveSessionCookie({ name: "sid" }).name).toBe("sid");
+    expect(resolveSessionCookie({ dev: true, name: "dev_sid" }).name).toBe(
+      "dev_sid",
     );
   });
 

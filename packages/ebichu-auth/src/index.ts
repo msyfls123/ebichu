@@ -36,7 +36,7 @@ export {
   verifyPassword,
 } from "./core/password.js";
 export type { SessionRepository, UserRepository } from "./core/repositories.js";
-export { generateToken, hashToken } from "./core/tokens.js";
+export { bearerToken, generateToken, hashToken } from "./core/tokens.js";
 export type {
   AuthSession,
   AuthSessionRecord,

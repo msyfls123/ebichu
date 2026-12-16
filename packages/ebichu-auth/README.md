@@ -18,7 +18,7 @@ ESM-only, zero runtime dependencies apart from an optional `hono` peer.
 | --- | --- | --- |
 | `@ebichu-cc/auth` | core: register/login/verify/sessions, PBKDF2, tokens, repository ports, shared cookie config | none |
 | `@ebichu-cc/auth/d1` | D1 implementations of the repository ports | Cloudflare D1 |
-| `@ebichu-cc/auth/hono` | `attach` / `require` / `csrf` middlewares | Hono 4 |
+| `@ebichu-cc/auth/hono` | `attach` / `require` / `csrf` middlewares (cookie + bearer) | Hono 4 |
 | `@ebichu-cc/auth/client` | browser `authFetch` / `authJson` helpers | none (browser) |
 
 The core never touches HTTP, cookies or `D1Database`, so the same logic can be
@@ -79,8 +79,9 @@ const cookie = resolveSessionCookie({
 });
 ```
 
-- production: `__Secure-ebichu_session; Domain=ebichu.cc; Path=/; HttpOnly;
-  Secure; SameSite=Lax`
+- production: `__Secure-ebichu_session; Path=/; HttpOnly; Secure; SameSite=Lax`
+  plus `Domain=ebichu.cc` only when `domain` is passed (the default is
+  host-only, so non-`ebichu.cc` projects never inherit that domain)
 - dev: `ebichu_session` on the current host, no `Secure` (the `__Secure-`
   prefix requires HTTPS). Cookies ignore ports, so `localhost:4321` and
   `localhost:4322` share it.
@@ -123,7 +124,7 @@ up:
 
    const cookie = resolveSessionCookie({ dev: import.meta.env.DEV });
    // dev: ebichu_session, host-only, no Secure, HttpOnly, SameSite=Lax
-   // prod: __Secure-ebichu_session, Domain=ebichu.cc, Secure
+   // prod: __Secure-ebichu_session, Secure (host-only; pass domain to share)
    ```
 
    Hono integration:
@@ -163,10 +164,9 @@ Notes:
 
 ```ts
 import { Hono } from "hono";
-import { getCookie } from "hono/cookie";
 import { createAuth } from "@ebichu-cc/auth";
 import { createD1SessionRepository, createD1UserRepository } from "@ebichu-cc/auth/d1";
-import { createHonoAuth, SESSION_COOKIE_NAME } from "@ebichu-cc/auth/hono";
+import { createHonoAuth } from "@ebichu-cc/auth/hono";
 
 type Env = {
   Bindings: { AUTH_DB: D1Database };
@@ -197,7 +197,7 @@ app.post("/api/login", sdk.csrf, async (c) => {
 });
 
 app.post("/api/logout", sdk.csrf, async (c) => {
-  const token = getCookie(c, SESSION_COOKIE_NAME);
+  const token = sdk.readToken(c); // cookie or Authorization: Bearer
   if (token) await getAuth(c).logout(token);
   sdk.clearSessionCookie(c);
   return c.json({ success: true });
@@ -210,6 +210,117 @@ Read-only workers (`ebichu.cc`, `editor.ebichu.cc`) skip cookie writes:
 app.use("*", sdk.attach);                       // public route, user if present
 app.get("/api/me", sdk.require, (c) => c.json({ user: c.get("user") }));
 ```
+
+`attach` and `require` accept `Authorization: Bearer <token>` as an alternative
+to the session cookie (bearer wins if both are present) and populate the same
+`user`/`session` context.
+
+## Native mobile clients (Flutter)
+
+Native clients use the same sessions and D1 database through bearer tokens.
+On the Worker side, return the session as JSON instead of writing a cookie:
+
+```ts
+import { jsonSession } from "@ebichu-cc/auth/hono";
+
+app.post("/api/login", sdk.csrf, async (c) => {
+  const session = await getAuth(c).login(await c.req.json());
+  return jsonSession(session); // { user, token, expiresAt }, no-store
+});
+
+app.post("/api/register", sdk.csrf, async (c) => {
+  const session = await getAuth(c).register(await c.req.json());
+  return jsonSession(session, 201);
+});
+
+app.post("/api/logout", sdk.csrf, async (c) => {
+  const token = sdk.readToken(c);
+  if (token) await getAuth(c).logout(token);
+  sdk.clearSessionCookie(c);
+  return c.json({ success: true });
+});
+```
+
+`csrf` skips the `Origin` check for requests carrying a bearer header: native
+clients send no browser `Origin`, and cross-site browser forms cannot set an
+`Authorization` header. Cookie-authenticated mutations still go through the
+Origin allowlist.
+
+### HTTP contract
+
+| Endpoint | Request | Response |
+| --- | --- | --- |
+| `POST /api/login` | `{ "email", "password" }` | `200` `{ user, token, expiresAt }` via `jsonSession` |
+| `POST /api/register` | `{ "email", "password" }` | `201` `{ user, token, expiresAt }` via `jsonSession` |
+| `GET /api/me` | `Authorization: Bearer <token>` | `200` `{ user }` or `401` |
+| `POST /api/logout` | `Authorization: Bearer <token>` | `200` `{ "success": true }` |
+| `POST /api/change-password` | bearer + `{ "currentPassword", "newPassword" }` | `200` fresh `{ user, token, expiresAt }` |
+
+`AuthError` codes map to `400` (`invalid-email`, `weak-password`), `401`
+(`invalid-credentials`, `invalid-session`) and `409` (`email-taken`).
+`changePassword` revokes every session and returns a new token; clients must
+store the new one.
+
+### Flutter / Dart example
+
+```dart
+import 'dart:convert';
+import 'package:http/http.dart' as http;
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+
+const baseUrl = 'https://login.ebichu.cc';
+const storage = FlutterSecureStorage();
+
+Future<Map<String, dynamic>> login(String email, String password) async {
+  final response = await http.post(
+    Uri.parse('$baseUrl/api/login'),
+    headers: {'content-type': 'application/json'},
+    body: jsonEncode({'email': email, 'password': password}),
+  );
+  if (response.statusCode != 200) {
+    throw Exception((jsonDecode(response.body) as Map)['error']);
+  }
+  final payload = jsonDecode(response.body) as Map<String, dynamic>;
+  await storage.write(key: 'session_token', value: payload['token'] as String);
+  return payload;
+}
+
+Future<Map<String, dynamic>> fetchMe() async {
+  final token = await storage.read(key: 'session_token');
+  final response = await http.get(
+    Uri.parse('$baseUrl/api/me'),
+    headers: {'authorization': 'Bearer $token'},
+  );
+  if (response.statusCode == 401) {
+    await storage.delete(key: 'session_token');
+  }
+  return jsonDecode(response.body) as Map<String, dynamic>;
+}
+
+Future<void> logout() async {
+  final token = await storage.read(key: 'session_token');
+  if (token != null) {
+    await http.post(
+      Uri.parse('$baseUrl/api/logout'),
+      headers: {'authorization': 'Bearer $token'},
+    );
+  }
+  await storage.delete(key: 'session_token');
+}
+```
+
+Guidance for native clients:
+
+- Store the token in platform secure storage (`flutter_secure_storage` →
+  Keychain / Keystore), never in shared preferences or logs.
+- Send it only over HTTPS as `Authorization: Bearer <token>`; clear it on
+  `401` and route the user back to login.
+- After `changePassword`, replace the stored token with the returned one — all
+  previous tokens are revoked.
+- Sessions expire after 30 days by default (`sessionTtlSeconds`); there is no
+  refresh flow yet, so re-authenticate when `/api/me` returns `401`.
+- Flutter Web can use the cookie flow; bearer works there too (the browser
+  sends the header, so `csrf` passes).
 
 ## Usage (browser)
 
@@ -252,7 +363,7 @@ try {
 | `auth.changePassword({ token, currentPassword, newPassword })` | Rotates the hash, revokes all sessions, returns a fresh session. |
 | `auth.revokeAllSessions(userId)` | Forced sign-out for every device. |
 | `auth.pruneExpiredSessions()` | Cleanup for a cron handler. |
-| `hashPassword` / `verifyPassword` / `generateToken` / `hashToken` | Building blocks. |
+| `hashPassword` / `verifyPassword` / `generateToken` / `hashToken` / `bearerToken` | Building blocks (`bearerToken` parses `Authorization: Bearer` headers). |
 | `avatarFor(email)` / `avatarBgColor(email)` / `avatarInitial(email)` | Deterministic default avatar: palette color from an FNV-1a e-mail hash + uppercase initial. |
 
 Failures throw `AuthError` with a stable `code`: `invalid-email`,
@@ -282,10 +393,13 @@ core ports and translate SQLite constraint errors into
 
 | Member | Description |
 | --- | --- |
-| `createHonoAuth({ getAuth, cookie?, allowedOrigins? })` | Returns `attach`, `require`, `csrf`, `setSessionCookie`, `clearSessionCookie`. |
-| `attach` | Sets `user`/`session` when a valid cookie exists; never rejects. |
+| `createHonoAuth({ getAuth, cookie?, allowedOrigins? })` | Returns `attach`, `require`, `csrf`, `setSessionCookie`, `clearSessionCookie`, `readToken`, `setAuthContext`. |
+| `attach` | Sets `user`/`session` from a valid cookie or bearer token; never rejects. |
 | `require` | Same, but responds `401 {"error":"Unauthorized"}` without a session. |
-| `csrf` | Rejects unsafe methods whose `Origin` is not in `allowedOrigins`. |
+| `csrf` | Rejects cookie-authenticated unsafe methods whose `Origin` is not in `allowedOrigins`; requests with an `Authorization: Bearer` header pass. |
+| `readToken(c)` | Raw token from `Authorization: Bearer` (preferred) or the session cookie. |
+| `setAuthContext(c, { user, session? })` | Populates the context without writing a cookie. |
+| `jsonSession(session, status?)` | JSON `{ user, token, expiresAt }` with `Cache-Control: no-store`, for native clients. |
 
 ## Schema
 
@@ -315,6 +429,11 @@ five minutes to limit writes.
 - Login performs an equivalent hash for unknown e-mails to avoid account
   enumeration through timing.
 - Password changes revoke every session and issue a new one.
+- Native clients must keep bearer tokens in platform secure storage
+  (Keychain / Keystore) and send them only over HTTPS; never log them or put
+  them in `localStorage` on the web. Bearer-authenticated requests bypass the
+  `Origin` CSRF check, which is safe because cross-site browser forms cannot
+  set an `Authorization` header.
 
 ## Testing
 
